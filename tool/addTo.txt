@@ -1,0 +1,288 @@
+    /**
+     * Converts RGB components to HSB (Hue, Saturation, Brightness) color model.
+     * 
+     * @param r Red component (0-255)
+     * @param g Green component (0-255)
+     * @param b Blue component (0-255)
+     * @return float array containing [hue, saturation, brightness] 
+     *         where hue is in range 0-1, saturation 0-1, brightness 0-1
+     */
+    public static float[] rgbToHsb(int r, int g, int b) {
+        float[] hsb = new float[3];
+        float rf = r / 255f;
+        float gf = g / 255f;
+        float bf = b / 255f;
+        
+        float max = Math.max(rf, Math.max(gf, bf));
+        float min = Math.min(rf, Math.min(gf, bf));
+        float delta = max - min;
+        
+        // Calculate Hue
+        if (delta == 0) {
+            hsb[0] = 0;
+        } else if (max == rf) {
+            hsb[0] = ((gf - bf) / delta) % 6f;
+        } else if (max == gf) {
+            hsb[0] = ((bf - rf) / delta) + 2f;
+        } else { // max == bf
+            hsb[0] = ((rf - gf) / delta) + 4f;
+        }
+        hsb[0] = (hsb[0] / 6f) % 1f;
+        if (hsb[0] < 0) hsb[0] += 1f;
+        
+        // Calculate Saturation
+        hsb[1] = (max == 0) ? 0 : delta / max;
+        
+        // Calculate Brightness
+        hsb[2] = max;
+        
+        return hsb;
+    }
+    
+    /**
+     * Converts HSB (Hue, Saturation, Brightness) values to RGB.
+     * 
+     * @param h Hue (0-1)
+     * @param s Saturation (0-1)
+     * @param b Brightness (0-1)
+     * @return RGB as int in 0x00RRGGBB format (alpha is not set)
+     */
+    public static int hsbToRgb(float h, float s, float b) {
+        if (s == 0) {
+            int val = Math.round(b * 255);
+            return (val << 16) | (val << 8) | val;
+        }
+        
+        h = h * 6f;
+        if (h == 6f) h = 0f;
+        int i = (int) Math.floor(h);
+        float f = h - i;
+        
+        float p = b * (1 - s);
+        float q = b * (1 - s * f);
+        float t = b * (1 - s * (1 - f));
+        
+        float r, g, bl;
+        switch (i) {
+            case 0: r = b; g = t; bl = p; break;
+            case 1: r = q; g = b; bl = p; break;
+            case 2: r = p; g = b; bl = t; break;
+            case 3: r = p; g = q; bl = b; break;
+            case 4: r = t; g = p; bl = b; break;
+            case 5: 
+            default: r = b; g = p; bl = q; break;
+        }
+        
+        int red = Math.round(r * 255);
+        int green = Math.round(g * 255);
+        int blue = Math.round(bl * 255);
+        
+        return (red << 16) | (green << 8) | blue;
+    }
+    
+    /**
+     * Extracts the alpha component from a color integer.
+     * 
+     * @param color Color in 0xAARRGGBB format
+     * @return Alpha value (0-255)
+     */
+    public static int getAlpha(int color) {
+        return (color >> 24) & 0xFF;
+    }
+    
+    /**
+     * Extracts the red component from a color integer.
+     * 
+     * @param color Color in 0xAARRGGBB format
+     * @return Red value (0-255)
+     */
+    public static int getRed(int color) {
+        return (color >> 16) & 0xFF;
+    }
+    
+    /**
+     * Extracts the green component from a color integer.
+     * 
+     * @param color Color in 0xAARRGGBB format
+     * @return Green value (0-255)
+     */
+    public static int getGreen(int color) {
+        return (color >> 8) & 0xFF;
+    }
+    
+    /**
+     * Extracts the blue component from a color integer.
+     * 
+     * @param color Color in 0xAARRGGBB format
+     * @return Blue value (0-255)
+     */
+    public static int getBlue(int color) {
+        return color & 0xFF;
+    }
+    
+    /**
+     * Combines individual components into a single color integer.
+     * 
+     * @param alpha Alpha component (0-255)
+     * @param red Red component (0-255)
+     * @param green Green component (0-255)
+     * @param blue Blue component (0-255)
+     * @return Color in 0xAARRGGBB format
+     */
+    public static int createColor(int alpha, int red, int green, int blue) {
+        return (alpha << 24) | (red << 16) | (green << 8) | blue;
+    }
+    
+    /**
+     * Enhances color quality by adjusting saturation while preventing color shifts.
+     * Uses careful saturation boost to maintain visual quality.
+     * 
+     * @param color Input color in 0xAARRGGBB format
+     * @param saturationFactor Factor to multiply saturation by (recommended: 1.0-1.8)
+     * @return Enhanced color in 0xAARRGGBB format with preserved alpha
+     */
+    public static int enhanceColorQuality(int color, float saturationFactor) {
+        int r = getRed(color);
+        int g = getGreen(color);
+        int b = getBlue(color);
+        int a = getAlpha(color);
+        
+        float[] hsb = rgbToHsb(r, g, b);
+        // Careful saturation boost to avoid color shifts
+        hsb[1] = Math.min(0.9f, hsb[1] * saturationFactor);
+        
+        int rgb = hsbToRgb(hsb[0], hsb[1], hsb[2]);
+        return (a << 24) | (rgb & 0x00FFFFFF);
+    }
+    
+    /**
+     * Applies advanced color blending based on Fresnel effect.
+     * Designed to prevent green edge artifacts in rendering.
+     * 
+     * @param inside Inside color in 0xAARRGGBB format
+     * @param outside Outside color in 0xAARRGGBB format
+     * @param fresnel Fresnel factor (typically 0.0-1.0)
+     * @return Blended color in 0xAARRGGBB format
+     */
+    public static int applyAdvancedColorFilter(int inside, int outside, double fresnel) {
+        double blendFactor = Math.min(1.0, fresnel * 1.3);
+        
+        int insideR = getRed(inside);
+        int insideG = getGreen(inside);
+        int insideB = getBlue(inside);
+        int insideA = getAlpha(inside);
+        
+        int outsideR = getRed(outside);
+        int outsideG = getGreen(outside);
+        int outsideB = getBlue(outside);
+        
+        float r = (float) (insideR * (1 - blendFactor) + outsideR * blendFactor);
+        float g = (float) (insideG * (1 - blendFactor) + outsideG * blendFactor);
+        float b = (float) (insideB * (1 - blendFactor) + outsideB * blendFactor);
+        
+        int resultR = Math.round(r);
+        int resultG = Math.round(g);
+        int resultB = Math.round(b);
+        
+        return createColor(insideA, resultR, resultG, resultB);
+    }
+    
+    /**
+     * Performs safe color blending with compensation to prevent color artifacts.
+     * Uses balanced blending ratios to maintain color integrity.
+     * 
+     * @param base Base color in 0xAARRGGBB format
+     * @param filter Filter/overlay color in 0xAARRGGBB format
+     * @param strength Blending strength (0.0-1.0)
+     * @return Blended color in 0xAARRGGBB format
+     */
+    public static int blendColorsWithCompensation(int base, int filter, double strength) {
+        int baseR = getRed(base);
+        int baseG = getGreen(base);
+        int baseB = getBlue(base);
+        int baseA = getAlpha(base);
+        
+        int filterR = getRed(filter);
+        int filterG = getGreen(filter);
+        int filterB = getBlue(filter);
+        int filterA = getAlpha(filter);
+        
+        // Balanced blending to prevent color artifacts
+        float blend = (float) Math.min(0.8, strength);
+        
+        float finalR = baseR * (1 - blend * 0.4f) + filterR * blend * 0.6f;
+        float finalG = baseG * (1 - blend * 0.4f) + filterG * blend * 0.6f;
+        float finalB = baseB * (1 - blend * 0.4f) + filterB * blend * 0.6f;
+        float finalA = baseA * (1 - blend * 0.4f) + filterA * blend * 0.6f;
+        
+        int resultR = Math.round(finalR);
+        int resultG = Math.round(finalG);
+        int resultB = Math.round(finalB);
+        int resultA = Math.round(finalA);
+        
+        return createColor(resultA, resultR, resultG, resultB);
+    }
+    
+    /**
+     * Linearly interpolates between two colors.
+     * 
+     * @param color1 First color in 0xAARRGGBB format
+     * @param color2 Second color in 0xAARRGGBB format
+     * @param t Interpolation factor (0.0 = color1, 1.0 = color2)
+     * @return Interpolated color in 0xAARRGGBB format
+     */
+    public static int lerpColor(int color1, int color2, float t) {
+        int r1 = getRed(color1);
+        int g1 = getGreen(color1);
+        int b1 = getBlue(color1);
+        int a1 = getAlpha(color1);
+        
+        int r2 = getRed(color2);
+        int g2 = getGreen(color2);
+        int b2 = getBlue(color2);
+        int a2 = getAlpha(color2);
+        
+        float r = r1 + (r2 - r1) * t;
+        float g = g1 + (g2 - g1) * t;
+        float b = b1 + (b2 - b1) * t;
+        float a = a1 + (a2 - a1) * t;
+        
+        return createColor(
+            Math.round(a),
+            Math.round(r),
+            Math.round(g),
+            Math.round(b)
+        );
+    }
+    
+    /**
+     * Converts a color to grayscale.
+     * 
+     * @param color Input color in 0xAARRGGBB format
+     * @return Grayscale version preserving alpha
+     */
+    public static int toGrayscale(int color) {
+        int r = getRed(color);
+        int g = getGreen(color);
+        int b = getBlue(color);
+        int a = getAlpha(color);
+        
+        // Standard luminance formula
+        int gray = Math.round(0.299f * r + 0.587f * g + 0.114f * b);
+        return createColor(a, gray, gray, gray);
+    }
+    
+    /**
+     * Inverts a color (complementary color).
+     * 
+     * @param color Input color in 0xAARRGGBB format
+     * @return Inverted color preserving alpha
+     */
+    public static int invertColor(int color) {
+        int r = getRed(color);
+        int g = getGreen(color);
+        int b = getBlue(color);
+        int a = getAlpha(color);
+        
+        return createColor(a, 255 - r, 255 - g, 255 - b);
+    }

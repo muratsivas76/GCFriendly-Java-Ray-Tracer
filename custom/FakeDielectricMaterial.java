@@ -1,0 +1,249 @@
+//package net.murat.material;
+
+import net.murat.math.*;
+import net.murat.light.Light;
+import net.murat.light.LightProperties;
+import net.murat.util.ColorUtil;
+import net.murat.material.Material;
+
+public class FakeDielectricMaterial implements Material {
+
+  private int baseColor;
+  private int specularColor;
+  private double transparency;
+  private double reflectivity;
+  private double ior;
+
+  // ===== TRANSFORM MATRICES =====
+  private Matrix4 objectTransform;
+  private Matrix4 inverseObjectTransform;
+  private Matrix4 inverseTransposeTransform;
+  private boolean hasTransform = false;
+
+  private int baseR, baseG, baseB, baseA;
+  private int specR, specG, specB, specA;
+
+  // Normalized [0.0, 1.0] alpha factors, cached to avoid repeated division in getColorAt().
+  private double baseAlphaFactor;
+  private double specAlphaFactor;
+
+  private double shininess = 300.0;
+  private double specularStrength = 3.0;
+
+  // ===== GC-FRIENDLY TEMP OBJECTS =====
+  private final Vector3 tempNormal = new Vector3();
+  private final Vector3 tempViewDir = new Vector3();
+  private final Vector3 tempLightDir = new Vector3();
+  private final Vector3 tempHalfVec = new Vector3();
+  private final Point3 tempPoint = new Point3();
+  private final LightProperties tempLightProps = new LightProperties();
+
+  /**
+   * Default constructor. Produces a generic clear glass-like dielectric,
+   * fully opaque base and specular colors (alpha = 0xFF for both).
+   */
+  public FakeDielectricMaterial() {
+    this(0xFFFFFFFF, 0xFFFFFFFF, 0.0, 0.35, 1.0, 300.0, 3.0);
+  }
+
+  /**
+   * Constructs a DielectricMaterial with explicit optical properties.
+   *
+   * @param baseColor          the base tint color (0xAARRGGBB)
+   * @param specularColor      the specular highlight color (0xAARRGGBB)
+   * @param transparency       the transmission weight in [0,1]
+   * @param reflectivity       the reflection weight in [0,1]
+   * @param ior                the index of refraction of the medium
+   * @param shininess          specular shininess exponent
+   * @param specularStrength   specular highlight strength
+   */
+  public FakeDielectricMaterial(int baseColor, int specularColor,
+           double transparency, double reflectivity, double ior,
+           double shininess, double specularStrength) {
+    this.baseColor = baseColor;
+    this.specularColor = specularColor;
+    this.transparency = transparency;
+    this.reflectivity = reflectivity;
+    this.ior = ior;
+    this.shininess = shininess;
+    this.specularStrength = specularStrength;
+
+    setBaseColor(baseColor);
+    setSpecularColor(specularColor);
+
+    this.objectTransform = new Matrix4();
+    this.inverseObjectTransform = new Matrix4();
+    this.inverseTransposeTransform = new Matrix4();
+  }
+
+  /**
+   * Simplified constructor (specularColor defaults to opaque white, alpha = 0xFF).
+   */
+  public FakeDielectricMaterial(int baseColor, double transparency,
+           double reflectivity, double ior,
+           double shininess, double specularStrength) {
+    this(baseColor, 0xFFFFFFFF, transparency, reflectivity, ior, shininess, specularStrength);
+  }
+
+  @Override
+  public int getColorAt(Point3 point, Vector3 normal, Light light, Point3 viewerPoint) {
+    // ===== TRANSFORM =====
+    Point3 worldPoint = tempPoint;
+    Vector3 worldNormal = tempNormal;
+
+    if (hasTransform) {
+        worldPoint.set(point);
+        objectTransform.transformPoint(point, worldPoint);
+
+        worldNormal.set(normal);
+        objectTransform.transformNormal(normal, worldNormal);
+        worldNormal.normalize();
+    } else {
+        worldPoint.set(point);
+        worldNormal.set(normal).normalize();
+    }
+
+    // Light properties (world space)
+    LightProperties.getLightProperties(light, worldPoint, tempLightProps);
+    tempLightDir.set(tempLightProps.direction).normalize();
+
+    int lightColor = tempLightProps.color;
+    int lightR = (lightColor >> 16) & 0xFF;
+    int lightG = (lightColor >> 8) & 0xFF;
+    int lightB = lightColor & 0xFF;
+
+    // View direction (world space)
+    tempViewDir.set(viewerPoint).subtract(worldPoint).normalize();
+
+    // ===== SPECULAR (with specular color and specular alpha) =====
+    tempHalfVec.set(tempLightDir).add(tempViewDir).normalize();
+    double specAngle = Math.max(0.0, worldNormal.dot(tempHalfVec));
+    double specular = Math.pow(specAngle, shininess) * specularStrength * tempLightProps.intensity;
+
+    double specScale = 180.0;
+    // Multiply by specular color channels AND by the specular color's alpha factor,
+    // so a low-alpha specularColor (e.g. 0x44FFFFFF) produces a proportionally
+    // weaker highlight even though the RGB channels are unchanged.
+    double specR_f = specScale * specular * lightR / 255.0 * specR / 255.0 * specAlphaFactor;
+    double specG_f = specScale * specular * lightG / 255.0 * specG / 255.0 * specAlphaFactor;
+    double specB_f = specScale * specular * lightB / 255.0 * specB / 255.0 * specAlphaFactor;
+
+    // ===== FRESNEL / RIM (smoothstep-based, avoids sharp ring artifacts) =====
+    double nv = Math.max(0.0, worldNormal.dot(tempViewDir));
+    double fresnel = calculateFresnel(tempViewDir, worldNormal);
+    double rt = 1.0 - nv;
+    double rim = rt * rt * (3.0 - 2.0 * rt);
+    double internalGlow = Math.pow(nv, 2.0);
+
+    // ===== BASE COLOR =====
+    double ambient = 0.05;
+    double totalLight = ambient
+      + (transparency * internalGlow * 0.05)
+      + (rim * reflectivity * 0.2)
+      + (fresnel * 0.1);
+
+    // Base color contribution is scaled by the base color's own alpha factor,
+    // so a low-alpha baseColor (e.g. 0x44FFFFFF) fades the tint toward "no
+    // base contribution" while specular highlights remain independently controlled.
+    int r = (int) (baseR * totalLight * lightR / 255.0 * baseAlphaFactor + specR_f);
+    int g = (int) (baseG * totalLight * lightG / 255.0 * baseAlphaFactor + specG_f);
+    int b = (int) (baseB * totalLight * lightB / 255.0 * baseAlphaFactor + specB_f);
+
+    r = Math.min(255, Math.max(0, r));
+    g = Math.min(255, Math.max(0, g));
+    b = Math.min(255, Math.max(0, b));
+
+    // Output pixel alpha stays fully opaque; surface-level transparency is
+    // handled separately via the transparency/refraction recursion in the tracer.
+    return (0xFF000000 | (r << 16) | (g << 8) | b);
+  }
+
+  private double calculateFresnel(Vector3 viewDir, Vector3 normal) {
+    double cosTheta = Math.max(0.0, Math.min(1.0, Math.abs(viewDir.dot(normal))));
+    double n1 = 1.0;
+    double n2 = ior;
+    double r0 = Math.pow((n1 - n2) / (n1 + n2), 2.0);
+    return r0 + (1.0 - r0) * Math.pow(1.0 - cosTheta, 5.0);
+  }
+
+  @Override
+  public double getTransparency() { return transparency; }
+
+  @Override
+  public double getReflectivity() { return reflectivity; }
+
+  @Override
+  public double getIndexOfRefraction() { return ior; }
+
+  @Override
+  public void setObjectTransform(Matrix4 tm) {
+    if (tm == null) {
+      this.objectTransform = new Matrix4();
+      this.hasTransform = false;
+    } else {
+      this.objectTransform = tm;
+      this.hasTransform = true;
+    }
+    this.inverseObjectTransform = this.objectTransform.inverse();
+    this.inverseTransposeTransform = this.inverseObjectTransform.inverseTransposeForNormal();
+  }
+
+  // ===== SETTERS/GETTERS =====
+
+  public int getBaseColor() { return baseColor; }
+
+  /**
+   * Sets the base tint color, expected in 0xAARRGGBB format.
+   * Extracts and caches RGB channels plus the alpha-derived opacity factor.
+   */
+  public void setBaseColor(int baseColor) {
+    this.baseColor = baseColor;
+    this.baseA = (baseColor >>> 24) & 0xFF;
+    this.baseR = (baseColor >> 16) & 0xFF;
+    this.baseG = (baseColor >> 8) & 0xFF;
+    this.baseB = baseColor & 0xFF;
+    this.baseAlphaFactor = baseA / 255.0;
+  }
+
+  public int getSpecularColor() { return specularColor; }
+
+  /**
+   * Sets the specular highlight color, expected in 0xAARRGGBB format.
+   * Extracts and caches RGB channels plus the alpha-derived strength factor.
+   */
+  public void setSpecularColor(int specularColor) {
+    this.specularColor = specularColor;
+    this.specA = (specularColor >>> 24) & 0xFF;
+    this.specR = (specularColor >> 16) & 0xFF;
+    this.specG = (specularColor >> 8) & 0xFF;
+    this.specB = specularColor & 0xFF;
+    this.specAlphaFactor = specA / 255.0;
+  }
+
+  /** Returns the base color's alpha channel value in [0, 255]. */
+  public int getBaseColorAlpha() { return baseA; }
+
+  /** Returns the specular color's alpha channel value in [0, 255]. */
+  public int getSpecularColorAlpha() { return specA; }
+
+  public void setTransparency(double transparency) { this.transparency = transparency; }
+  public void setReflectivity(double reflectivity) { this.reflectivity = reflectivity; }
+  public void setIndexOfRefraction(double ior) { this.ior = ior; }
+
+  public void setShininess(double shininess) { this.shininess = shininess; }
+  public double getShininess() { return shininess; }
+
+  public void setSpecularStrength(double specularStrength) { this.specularStrength = specularStrength; }
+  public double getSpecularStrength() { return specularStrength; }
+
+  @Override
+  public String toString() {
+    StringBuilder sb = new StringBuilder();
+    sb.append("CustomMaterial custommaterial {\n");
+    sb.append("        className = \"custom/FakeDielectricMaterial.class\"").append(";\n");
+    sb.append("    }");
+    return sb.toString();
+  }
+  
+}
+// javac -cp ../bin/guijtracer.jar FakeDielectricMaterial.java

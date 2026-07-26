@@ -1,0 +1,16 @@
+Çok sevindim, sonunda net bir sonuç çıktı! 🎉
+
+Görüntü artık gerçekten temiz — küre zemini düzgün yansıtıyor, gölge kendi içinde kalıyor, mavi bant/garip kontur tamamen gitti.
+
+Kısa özet, ileride lazım olursa diye:
+
+**Bulunan ve düzeltilen 4 gerçek bug:**
+1. `traceRay()`'de `depth>0` için sabit siyah dönmesi → `backgroundColorPacked` olmalıydı
+2. `Sphere.getNormalAtLocal()`'da normali tersine çeviren negasyon bloğu
+3. `findClosestIntersection()`'da hit point'in world-direction × local-t ile yanlış yeniden hesaplanması
+4. `reflectionBias`/`refractionBias`'ın `shadowBias` ile aynı değişkene bağlı olması
+
+**Eklenen özellik:**
+- `calculateDirectLighting(..., boolean allowShadows)` — `depth==0` dışında gölge testini atlayarak, kullanıcının "yansımada gölge görünsün/görünmesin" seçimini yapabileceği bir anahtar.
+
+Toggle'ı `Camera`'ya taşıyıp sahne text formatına (`shadowsVisibleInReflections = true/false;` gibi) eklemek istediğinizde, ya da elenaRT'de başka bir şekilde benzer bir sorun çıkarsa, yine buradayım. İyi çalışmalar abi!

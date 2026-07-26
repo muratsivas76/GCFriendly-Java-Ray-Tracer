@@ -1,0 +1,251 @@
+Abi, kürenin üst yarısına özel renk/efekt vermek için **normal vektörünün Y bileşenini** kullan. Çok basit:
+
+## 1. Üst Yarıya Farklı Renk Vermek
+
+```java
+// getColorAt() içinde, texture rengini aldıktan sonra:
+double yFactor = tempLocalNormal.y; // -1 (alt) ile +1 (üst) arası
+
+if (yFactor > 0) {
+    // Üst yarı (pozitif Y)
+    // Özel renk uygula
+    surfR = (surfR * 2 + 255) / 3; // Daha parlak
+    surfG = (surfG * 2 + 200) / 3;
+    surfB = (surfB * 2 + 100) / 3;
+} else {
+    // Alt yarı (negatif Y)
+    // Normal renk
+}
+```
+
+## 2. Üst Yarıya Gradient (Geçişli) Efekt
+
+```java
+double yFactor = tempLocalNormal.y; // -1 ile +1 arası
+// yFactor'ü 0-1 arasına normalize et
+double blend = (yFactor + 1.0) * 0.5; // 0=alt, 1=üst
+
+// Üst renk (örnek: altın sarısı)
+int topR = 255, topG = 215, topB = 0;
+// Alt renk (orijinal)
+int bottomR = surfR, bottomG = surfG, bottomB = surfB;
+
+surfR = (int)(bottomR * (1.0 - blend) + topR * blend);
+surfG = (int)(bottomG * (1.0 - blend) + topG * blend);
+surfB = (int)(bottomB * (1.0 - blend) + topB * blend);
+```
+
+## 3. Sadece Üst Yarıya Işıldama (Glow) Efekti
+
+```java
+double yFactor = tempLocalNormal.y;
+if (yFactor > 0.3) { // Sadece üst kısım
+    double glow = (yFactor - 0.3) / 0.7; // 0-1 arası
+    surfR = Math.min(255, surfR + (int)(glow * 80));
+    surfG = Math.min(255, surfG + (int)(glow * 60));
+    surfB = Math.min(255, surfB + (int)(glow * 40));
+}
+```
+
+## 4. AnodizedTextMaterial için Tam Örnek
+
+`getColorAt()` metodunda texture rengi alındıktan sonra:
+
+```java
+// Texture rengini aldıktan sonra, iridescence öncesi:
+int textureColor = getTextureColor(tempLocalPoint, tempLocalNormal);
+
+int surfR, surfG, surfB, surfA;
+int alpha = (textureColor >> 24) & 0xFF;
+if (alpha == 0) {
+    surfR = baseR;
+    surfG = baseG;
+    surfB = baseB;
+    surfA = 255;
+} else {
+    surfR = (textureColor >> 16) & 0xFF;
+    surfG = (textureColor >> 8) & 0xFF;
+    surfB = textureColor & 0xFF;
+    surfA = alpha;
+}
+
+// ===== ÜST YARI EFEKTİ =====
+double yFactor = tempLocalNormal.y;
+if (yFactor > 0) {
+    // Üst yarı: daha parlak ve sıcak renk
+    double intensity = yFactor; // 0-1 arası
+    surfR = Math.min(255, (int)(surfR * (1.0 + intensity * 0.3)));
+    surfG = Math.min(255, (int)(surfG * (1.0 + intensity * 0.2)));
+    surfB = (int)(surfB * (1.0 - intensity * 0.2)); // Maviyi azalt, sıcak renk
+    if (surfB < 0) surfB = 0;
+} else {
+    // Alt yarı: daha soğuk renk
+    double intensity = -yFactor; // 0-1 arası
+    surfR = (int)(surfR * (1.0 - intensity * 0.2));
+    surfG = (int)(surfG * (1.0 - intensity * 0.1));
+    surfB = Math.min(255, (int)(surfB * (1.0 + intensity * 0.3)));
+    if (surfR < 0) surfR = 0;
+    if (surfG < 0) surfG = 0;
+}
+
+// Sonra iridescence uygula
+int iridescentColor = calculateIridescentColor(...);
+```
+
+## 5. En Basit ve Etkili: Üst Yarıya Farklı Iridescence
+
+```java
+// calculateIridescentColor() metodunda:
+double viewAngle = Math.max(0.0, Math.min(1.0, tempViewDir.dot(normal)));
+
+// Normal'in Y'sine göre iridescence gücünü değiştir
+double yFactor = (normal.y + 1.0) * 0.5; // 0-1
+double strengthMultiplier = 0.5 + yFactor * 0.5; // Üstte daha güçlü
+
+double strength = iridescenceStrength * strengthMultiplier;
+```
+
+**Özet:** Normal vektörünün Y bileşeni (`normal.y`) sana üst/alt bilgisini verir. Pozitif = üst, negatif = alt. Bunu kullanarak istediğin efekti uygulayabilirsin.
+
+####
+
+Abi, alt yarım küreye hükmetmek için de aynı mantık, sadece `normal.y` negatif olduğunda işlem yapıyoruz:
+
+## 1. Alt Yarıya Farklı Renk Vermek
+
+```java
+double yFactor = tempLocalNormal.y; // -1 (alt) ile +1 (üst) arası
+
+if (yFactor < 0) {
+    // Alt yarı (negatif Y)
+    double intensity = -yFactor; // 0-1 arası
+    surfR = (int)(surfR * (1.0 - intensity * 0.3));
+    surfG = (int)(surfG * (1.0 - intensity * 0.2));
+    surfB = Math.min(255, (int)(surfB * (1.0 + intensity * 0.4)));
+}
+```
+
+## 2. Alt Yarıya Gradient (Geçişli) Efekt
+
+```java
+double yFactor = tempLocalNormal.y; // -1 ile +1 arası
+double blend = (yFactor + 1.0) * 0.5; // 0=alt, 1=üst
+
+// Alt renk (örnek: koyu mavi)
+int bottomR = 20, bottomG = 40, bottomB = 80;
+// Üst renk (orijinal)
+int topR = surfR, topG = surfG, topB = surfB;
+
+// blend 0-1 arası, 0=alt, 1=üst
+surfR = (int)(bottomR * (1.0 - blend) + topR * blend);
+surfG = (int)(bottomG * (1.0 - blend) + topG * blend);
+surfB = (int)(bottomB * (1.0 - blend) + topB * blend);
+```
+
+## 3. Alt Yarıya Gölge Efekti
+
+```java
+double yFactor = tempLocalNormal.y;
+if (yFactor < 0) {
+    double shadow = 1.0 + yFactor; // 0-1 arası (alt kısımda 1'e yakın)
+    shadow = Math.min(1.0, shadow * 0.7); // %70 karartma
+    surfR = (int)(surfR * (1.0 - shadow * 0.5));
+    surfG = (int)(surfG * (1.0 - shadow * 0.5));
+    surfB = (int)(surfB * (1.0 - shadow * 0.5));
+}
+```
+
+## 4. Alt Yarıya Özel Iridescence
+
+```java
+// calculateIridescentColor() metodunda:
+double viewAngle = Math.max(0.0, Math.min(1.0, tempViewDir.dot(normal)));
+
+// Alt yarıda farklı renk kayması
+double yFactor = (normal.y + 1.0) * 0.5; // 0=alt, 1=üst
+double altFaktör = 1.0 - yFactor; // Altta 1, üstte 0
+
+// Alt yarıda mavi-ton baskın
+double rShift = Math.sin(angleFactor * 1.3 + altFaktör * 2.0) * 0.5 + 0.5;
+double gShift = Math.sin(angleFactor * 1.7 + altFaktör * 1.5) * 0.5 + 0.5;
+double bShift = Math.sin(angleFactor * 2.1 + altFaktör * 0.5) * 0.5 + 0.5;
+```
+
+## 5. AnodizedTextMaterial için Tam Örnek (Üst + Alt)
+
+```java
+// Texture rengini aldıktan sonra:
+int textureColor = getTextureColor(tempLocalPoint, tempLocalNormal);
+
+int surfR, surfG, surfB, surfA;
+int alpha = (textureColor >> 24) & 0xFF;
+if (alpha == 0) {
+    surfR = baseR;
+    surfG = baseG;
+    surfB = baseB;
+    surfA = 255;
+} else {
+    surfR = (textureColor >> 16) & 0xFF;
+    surfG = (textureColor >> 8) & 0xFF;
+    surfB = textureColor & 0xFF;
+    surfA = alpha;
+}
+
+// ===== ÜST/ALT YARI EFEKTİ =====
+double yFactor = tempLocalNormal.y; // -1 alt, +1 üst
+
+if (yFactor > 0) {
+    // ÜST YARI: Sıcak renkler, parlak
+    double intensity = yFactor; // 0-1
+    surfR = Math.min(255, (int)(surfR * (1.0 + intensity * 0.3)));
+    surfG = Math.min(255, (int)(surfG * (1.0 + intensity * 0.1)));
+    surfB = (int)(surfB * (1.0 - intensity * 0.2));
+    if (surfB < 0) surfB = 0;
+} else {
+    // ALT YARI: Soğuk renkler, koyu
+    double intensity = -yFactor; // 0-1
+    surfR = (int)(surfR * (1.0 - intensity * 0.3));
+    surfG = (int)(surfG * (1.0 - intensity * 0.1));
+    surfB = Math.min(255, (int)(surfB * (1.0 + intensity * 0.3)));
+    if (surfR < 0) surfR = 0;
+    if (surfG < 0) surfG = 0;
+}
+
+// Sonra iridescence uygula
+int iridescentColor = calculateIridescentColor(...);
+```
+
+## 6. En Basit: Alt Yarıya Sadece Renk Vermek
+
+```java
+double yFactor = tempLocalNormal.y;
+
+if (yFactor < 0) {
+    // Alt yarı tamamen mavi
+    surfR = 30;
+    surfG = 60;
+    surfB = 150;
+} else {
+    // Üst yarı normal
+}
+```
+
+## 7. Alt Yarıya Işıldama (Glow)
+
+```java
+double yFactor = tempLocalNormal.y;
+if (yFactor < -0.3) { // Sadece alt kısım
+    double glow = (-yFactor - 0.3) / 0.7; // 0-1 arası
+    surfR = Math.min(255, surfR + (int)(glow * 40));
+    surfG = Math.min(255, surfG + (int)(glow * 60));
+    surfB = Math.min(255, surfB + (int)(glow * 100));
+}
+```
+
+**Özet:**
+- `normal.y > 0` = **Üst yarı**
+- `normal.y < 0` = **Alt yarı**
+- `normal.y = 0` = **Ekvator (orta)**
+- `-yFactor` ile alt yarının yoğunluğunu 0-1 arası alırsın
+
+Alt yarıya istediğin efekti (koyulaştırma, renk değiştirme, mavi ton, glow, vs.) bu şekilde uygulayabilirsin. 👍

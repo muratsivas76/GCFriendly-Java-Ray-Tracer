@@ -1,0 +1,2 @@
+echo "javadoc -Xdoclint:all,-missing,-accessibility -quiet -d doc -sourcepath src -encoding UTF-8 -charset UTF-8 -docencoding UTF-8 -windowtitle \"JRayTracer\" -doctitle \"JRayTracer\" -header \"Murat iNAN\" -classpath \"obj\" -subpackages net.murat"
+javadoc -Xdoclint:all,-missing,-accessibility -quiet -d doc -sourcepath src -encoding UTF-8 -charset UTF-8 -docencoding UTF-8 -windowtitle "JRayTracer" -doctitle "JRayTracer" -header "Murat iNAN" -classpath "obj" -subpackages net.murat

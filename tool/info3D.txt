@@ -1,0 +1,572 @@
+Abi tamam, şimdi **getColorAt** ile kürenin üst ve alt yarım küresini nasıl tespit edeceğini anlatayım. Çok basit aslında!
+
+---
+
+## 🎯 Temel Mantık
+
+Kürenin merkezinden gelen **normal vektörünün Y bileşenine** bakıyoruz:
+
+```
+normal.getY() > 0  → Üst yarım küre
+normal.getY() < 0  → Alt yarım küre
+normal.getY() = 0  → Ekvator (tam orta)
+```
+
+---
+
+## 💻 getColorAt İçinde Kullanım
+
+```java
+@Override
+public int getColorAt(Point3 local, Vector3 normal, 
+                      Light light, Point3 viewerPoint) {
+    
+    // 1. Normal'i normalize et (önemli!)
+    normal.normalize();
+    
+    // 2. Y bileşenine göre yarım küre tespiti
+    if (normal.getY() > 0) {
+        // ÜST YARIM KÜRE
+        return calculateUpperHalf(local, normal, light, viewerPoint);
+    } else if (normal.getY() < 0) {
+        // ALT YARIM KÜRE
+        return calculateLowerHalf(local, normal, light, viewerPoint);
+    } else {
+        // EKVATOR (tam orta) - İkisinin karışımı
+        return calculateEquator(local, normal, light, viewerPoint);
+    }
+}
+```
+
+---
+
+## 🎨 Örnek 1: Farklı Renkler (Üst Kırmızı, Alt Mavi)
+
+```java
+public class TwoToneMaterial implements Material {
+    private int upperColor;  // Üst yarı rengi
+    private int lowerColor;  // Alt yarı rengi
+    private double ambientIntensity;
+    private double diffuseIntensity;
+    
+    // Buffer'lar
+    private Vector3 lightDir = new Vector3(0, 0, 0);
+    private Vector3 viewDir = new Vector3(0, 0, 0);
+    private Vector3 halfDir = new Vector3(0, 0, 0);
+    
+    public TwoToneMaterial(int upperColor, int lowerColor) {
+        this(upperColor, lowerColor, 0.1, 0.8);
+    }
+    
+    public TwoToneMaterial(int upperColor, int lowerColor, 
+                           double ambient, double diffuse) {
+        this.upperColor = upperColor;
+        this.lowerColor = lowerColor;
+        this.ambientIntensity = ambient;
+        this.diffuseIntensity = diffuse;
+    }
+    
+    @Override
+    public int getColorAt(Point3 local, Vector3 normal, 
+                          Light light, Point3 viewerPoint) {
+        
+        // 1. Normalize
+        normal.normalize();
+        
+        // 2. Yarım küreye göre rengi seç
+        int baseColor;
+        if (normal.getY() > 0) {
+            baseColor = upperColor;  // Üst yarı kırmızı
+        } else {
+            baseColor = lowerColor;  // Alt yarı mavi
+        }
+        
+        // 3. Işık yönü
+        lightDir.set(light.getDirection(local));
+        lightDir.normalize();
+        
+        // 4. N·L
+        double nDotL = normal.dotProduct(lightDir);
+        
+        // 5. Ambient (her zaman)
+        int ar = (baseColor >> 16) & 0xFF;
+        int ag = (baseColor >> 8) & 0xFF;
+        int ab = baseColor & 0xFF;
+        
+        double ambientR = ar * ambientIntensity;
+        double ambientG = ag * ambientIntensity;
+        double ambientB = ab * ambientIntensity;
+        
+        if (nDotL <= 0) {
+            // Sadece ambient dön
+            return (Math.min(255, (int)ambientR) << 16) |
+                   (Math.min(255, (int)ambientG) << 8) |
+                   Math.min(255, (int)ambientB);
+        }
+        
+        // 6. Attenuation
+        double attenuation = light.getAttenuation(local);
+        
+        // 7. Diffuse
+        double diffuseFactor = nDotL * diffuseIntensity * attenuation;
+        
+        // 8. Specular (Blinn-Phong)
+        viewDir.set(viewerPoint);
+        viewDir.subtract(local);
+        viewDir.normalize();
+        
+        halfDir.set(lightDir);
+        halfDir.add(viewDir);
+        halfDir.normalize();
+        
+        double nDotH = Math.max(0, normal.dotProduct(halfDir));
+        double specularFactor = Math.pow(nDotH, 32.0) * 0.3 * attenuation;
+        
+        // 9. Işık rengi
+        int lr = (light.getColor() >> 16) & 0xFF;
+        int lg = (light.getColor() >> 8) & 0xFF;
+        int lb = light.getColor() & 0xFF;
+        
+        // 10. Final rengi birleştir
+        double finalR = ar * lr / 255.0 * diffuseFactor + ambientR + 255.0 * specularFactor;
+        double finalG = ag * lg / 255.0 * diffuseFactor + ambientG + 255.0 * specularFactor;
+        double finalB = ab * lb / 255.0 * diffuseFactor + ambientB + 255.0 * specularFactor;
+        
+        int red = (int)Math.min(255, finalR);
+        int green = (int)Math.min(255, finalG);
+        int blue = (int)Math.min(255, finalB);
+        
+        return (red << 16) | (green << 8) | blue;
+    }
+    
+    @Override
+    public double getReflectivity() { return 0.0; }
+    
+    @Override
+    public double getIndexOfRefraction() { return 1.0; }
+    
+    @Override
+    public double getTransparency() { return 0.0; }
+    
+    @Override
+    public void setObjectTransform(Matrix4 transform) {}
+}
+```
+
+---
+
+## 🎨 Örnek 2: Üstte Texture, Altta Düz Renk
+
+```java
+public class HybridMaterial implements Material {
+    private int upperTexture;  // Texture ID veya PNG path
+    private int lowerColor;    // Alt yarı düz renk
+    private double ambientIntensity;
+    private double diffuseIntensity;
+    
+    // Buffer'lar
+    private Vector3 lightDir = new Vector3(0, 0, 0);
+    private Vector3 viewDir = new Vector3(0, 0, 0);
+    private Vector3 halfDir = new Vector3(0, 0, 0);
+    
+    public HybridMaterial(int upperTexture, int lowerColor) {
+        this(upperTexture, lowerColor, 0.1, 0.8);
+    }
+    
+    public HybridMaterial(int upperTexture, int lowerColor,
+                          double ambient, double diffuse) {
+        this.upperTexture = upperTexture;
+        this.lowerColor = lowerColor;
+        this.ambientIntensity = ambient;
+        this.diffuseIntensity = diffuse;
+    }
+    
+    @Override
+    public int getColorAt(Point3 local, Vector3 normal, 
+                          Light light, Point3 viewerPoint) {
+        
+        normal.normalize();
+        
+        // 1. Base rengi belirle
+        int baseColor;
+        if (normal.getY() > 0) {
+            // Üst yarı: Texture'dan al
+            baseColor = getTextureColor(local, normal);
+        } else {
+            // Alt yarı: Düz renk
+            baseColor = lowerColor;
+        }
+        
+        // 2. Aydınlatma hesapla (önceki örnekle aynı)
+        lightDir.set(light.getDirection(local));
+        lightDir.normalize();
+        
+        double nDotL = normal.dotProduct(lightDir);
+        
+        int r = (baseColor >> 16) & 0xFF;
+        int g = (baseColor >> 8) & 0xFF;
+        int b = baseColor & 0xFF;
+        
+        double ambientR = r * ambientIntensity;
+        double ambientG = g * ambientIntensity;
+        double ambientB = b * ambientIntensity;
+        
+        if (nDotL <= 0) {
+            return (Math.min(255, (int)ambientR) << 16) |
+                   (Math.min(255, (int)ambientG) << 8) |
+                   Math.min(255, (int)ambientB);
+        }
+        
+        double attenuation = light.getAttenuation(local);
+        double diffuseFactor = nDotL * diffuseIntensity * attenuation;
+        
+        viewDir.set(viewerPoint);
+        viewDir.subtract(local);
+        viewDir.normalize();
+        
+        halfDir.set(lightDir);
+        halfDir.add(viewDir);
+        halfDir.normalize();
+        
+        double nDotH = Math.max(0, normal.dotProduct(halfDir));
+        double specularFactor = Math.pow(nDotH, 32.0) * 0.3 * attenuation;
+        
+        int lr = (light.getColor() >> 16) & 0xFF;
+        int lg = (light.getColor() >> 8) & 0xFF;
+        int lb = light.getColor() & 0xFF;
+        
+        double finalR = r * lr / 255.0 * diffuseFactor + ambientR + 255.0 * specularFactor;
+        double finalG = g * lg / 255.0 * diffuseFactor + ambientG + 255.0 * specularFactor;
+        double finalB = b * lb / 255.0 * diffuseFactor + ambientB + 255.0 * specularFactor;
+        
+        int red = (int)Math.min(255, finalR);
+        int green = (int)Math.min(255, finalG);
+        int blue = (int)Math.min(255, finalB);
+        
+        return (red << 16) | (green << 8) | blue;
+    }
+    
+    private int getTextureColor(Point3 local, Vector3 normal) {
+        // Küre UV koordinatları
+        double u = 0.5 + Math.atan2(normal.getZ(), normal.getX()) / (2 * Math.PI);
+        double v = 0.5 - Math.asin(normal.getY()) / Math.PI;
+        
+        // Texture'dan piksel al (örnek: checkerboard)
+        int size = 8;
+        int ui = (int)(u * size);
+        int vi = (int)(v * size);
+        
+        if ((ui + vi) % 2 == 0) {
+            return 0xFF0000; // Kırmızı
+        } else {
+            return 0xFFFFFF; // Beyaz
+        }
+    }
+    
+    @Override
+    public double getReflectivity() { return 0.0; }
+    
+    @Override
+    public double getIndexOfRefraction() { return 1.0; }
+    
+    @Override
+    public double getTransparency() { return 0.0; }
+    
+    @Override
+    public void setObjectTransform(Matrix4 transform) {}
+}
+```
+
+---
+
+## 🎨 Örnek 3: Yumuşak Geçiş (Gradient)
+
+```java
+public class GradientMaterial implements Material {
+    private int upperColor;
+    private int lowerColor;
+    private double blendWidth;  // Geçiş genişliği (0.1 - 0.5)
+    
+    // Buffer'lar
+    private Vector3 lightDir = new Vector3(0, 0, 0);
+    private Vector3 viewDir = new Vector3(0, 0, 0);
+    private Vector3 halfDir = new Vector3(0, 0, 0);
+    
+    public GradientMaterial(int upperColor, int lowerColor) {
+        this(upperColor, lowerColor, 0.2);
+    }
+    
+    public GradientMaterial(int upperColor, int lowerColor, double blendWidth) {
+        this.upperColor = upperColor;
+        this.lowerColor = lowerColor;
+        this.blendWidth = Math.min(0.5, Math.max(0.05, blendWidth));
+    }
+    
+    @Override
+    public int getColorAt(Point3 local, Vector3 normal, 
+                          Light light, Point3 viewerPoint) {
+        
+        normal.normalize();
+        
+        // 1. Y değerine göre karışım oranı
+        double y = normal.getY(); // -1.0 ... 1.0
+        
+        // 2. Blend faktörünü hesapla (0.0 = alt, 1.0 = üst)
+        double blendFactor = calculateBlendFactor(y);
+        
+        // 3. İki rengi karıştır
+        int baseColor = blendColors(upperColor, lowerColor, blendFactor);
+        
+        // 4. Aydınlatma hesapla (önceki örneklerle aynı)
+        lightDir.set(light.getDirection(local));
+        lightDir.normalize();
+        
+        double nDotL = normal.dotProduct(lightDir);
+        
+        int r = (baseColor >> 16) & 0xFF;
+        int g = (baseColor >> 8) & 0xFF;
+        int b = baseColor & 0xFF;
+        
+        double ambientR = r * 0.1;
+        double ambientG = g * 0.1;
+        double ambientB = b * 0.1;
+        
+        if (nDotL <= 0) {
+            return (Math.min(255, (int)ambientR) << 16) |
+                   (Math.min(255, (int)ambientG) << 8) |
+                   Math.min(255, (int)ambientB);
+        }
+        
+        double attenuation = light.getAttenuation(local);
+        double diffuseFactor = nDotL * 0.8 * attenuation;
+        
+        viewDir.set(viewerPoint);
+        viewDir.subtract(local);
+        viewDir.normalize();
+        
+        halfDir.set(lightDir);
+        halfDir.add(viewDir);
+        halfDir.normalize();
+        
+        double nDotH = Math.max(0, normal.dotProduct(halfDir));
+        double specularFactor = Math.pow(nDotH, 32.0) * 0.3 * attenuation;
+        
+        int lr = (light.getColor() >> 16) & 0xFF;
+        int lg = (light.getColor() >> 8) & 0xFF;
+        int lb = light.getColor() & 0xFF;
+        
+        double finalR = r * lr / 255.0 * diffuseFactor + ambientR + 255.0 * specularFactor;
+        double finalG = g * lg / 255.0 * diffuseFactor + ambientG + 255.0 * specularFactor;
+        double finalB = b * lb / 255.0 * diffuseFactor + ambientB + 255.0 * specularFactor;
+        
+        int red = (int)Math.min(255, finalR);
+        int green = (int)Math.min(255, finalG);
+        int blue = (int)Math.min(255, finalB);
+        
+        return (red << 16) | (green << 8) | blue;
+    }
+    
+    private double calculateBlendFactor(double y) {
+        // y: -1.0 ... 1.0
+        // 0.0 = tam alt, 1.0 = tam üst
+        
+        double normalizedY = (y + 1.0) / 2.0; // 0.0 ... 1.0
+        double center = 0.5;
+        double halfWidth = blendWidth / 2.0;
+        
+        if (normalizedY > center + halfWidth) {
+            return 1.0; // Tam üst
+        } else if (normalizedY < center - halfWidth) {
+            return 0.0; // Tam alt
+        } else {
+            // Geçiş bölgesi - lineer interpolasyon
+            return (normalizedY - (center - halfWidth)) / blendWidth;
+        }
+    }
+    
+    private int blendColors(int color1, int color2, double factor) {
+        int r1 = (color1 >> 16) & 0xFF;
+        int g1 = (color1 >> 8) & 0xFF;
+        int b1 = color1 & 0xFF;
+        
+        int r2 = (color2 >> 16) & 0xFF;
+        int g2 = (color2 >> 8) & 0xFF;
+        int b2 = color2 & 0xFF;
+        
+        int r = (int)(r1 * factor + r2 * (1 - factor));
+        int g = (int)(g1 * factor + g2 * (1 - factor));
+        int b = (int)(b1 * factor + b2 * (1 - factor));
+        
+        return (Math.min(255, r) << 16) |
+               (Math.min(255, g) << 8) |
+               Math.min(255, b);
+    }
+    
+    @Override
+    public double getReflectivity() { return 0.0; }
+    
+    @Override
+    public double getIndexOfRefraction() { return 1.0; }
+    
+    @Override
+    public double getTransparency() { return 0.0; }
+    
+    @Override
+    public void setObjectTransform(Matrix4 transform) {}
+}
+```
+
+---
+
+## 🎨 Örnek 4: Üstte Projector Light, Altta Normal Aydınlatma
+
+```java
+public class ProjectorHybridMaterial implements Material {
+    private int baseColor;
+    private ProjectorLight projector;
+    private double ambientIntensity;
+    private double diffuseIntensity;
+    
+    // Buffer'lar
+    private Vector3 lightDir = new Vector3(0, 0, 0);
+    private Vector3 viewDir = new Vector3(0, 0, 0);
+    private Vector3 halfDir = new Vector3(0, 0, 0);
+    
+    public ProjectorHybridMaterial(int baseColor, ProjectorLight projector) {
+        this(baseColor, projector, 0.1, 0.8);
+    }
+    
+    public ProjectorHybridMaterial(int baseColor, ProjectorLight projector,
+                                   double ambient, double diffuse) {
+        this.baseColor = baseColor;
+        this.projector = projector;
+        this.ambientIntensity = ambient;
+        this.diffuseIntensity = diffuse;
+    }
+    
+    @Override
+    public int getColorAt(Point3 local, Vector3 normal, 
+                          Light light, Point3 viewerPoint) {
+        
+        normal.normalize();
+        
+        // 1. Üst yarım küre mi?
+        int baseColor;
+        if (normal.getY() > 0) {
+            // Üst yarı: Projektör desenini al
+            baseColor = projector.getPatternColor(local);
+        } else {
+            // Alt yarı: Düz renk
+            baseColor = this.baseColor;
+        }
+        
+        // 2. Aydınlatma (önceki örneklerle aynı)
+        lightDir.set(light.getDirection(local));
+        lightDir.normalize();
+        
+        double nDotL = normal.dotProduct(lightDir);
+        
+        int r = (baseColor >> 16) & 0xFF;
+        int g = (baseColor >> 8) & 0xFF;
+        int b = baseColor & 0xFF;
+        
+        double ambientR = r * ambientIntensity;
+        double ambientG = g * ambientIntensity;
+        double ambientB = b * ambientIntensity;
+        
+        if (nDotL <= 0) {
+            return (Math.min(255, (int)ambientR) << 16) |
+                   (Math.min(255, (int)ambientG) << 8) |
+                   Math.min(255, (int)ambientB);
+        }
+        
+        double attenuation = light.getAttenuation(local);
+        double diffuseFactor = nDotL * diffuseIntensity * attenuation;
+        
+        viewDir.set(viewerPoint);
+        viewDir.subtract(local);
+        viewDir.normalize();
+        
+        halfDir.set(lightDir);
+        halfDir.add(viewDir);
+        halfDir.normalize();
+        
+        double nDotH = Math.max(0, normal.dotProduct(halfDir));
+        double specularFactor = Math.pow(nDotH, 32.0) * 0.3 * attenuation;
+        
+        int lr = (light.getColor() >> 16) & 0xFF;
+        int lg = (light.getColor() >> 8) & 0xFF;
+        int lb = light.getColor() & 0xFF;
+        
+        double finalR = r * lr / 255.0 * diffuseFactor + ambientR + 255.0 * specularFactor;
+        double finalG = g * lg / 255.0 * diffuseFactor + ambientG + 255.0 * specularFactor;
+        double finalB = b * lb / 255.0 * diffuseFactor + ambientB + 255.0 * specularFactor;
+        
+        int red = (int)Math.min(255, finalR);
+        int green = (int)Math.min(255, finalG);
+        int blue = (int)Math.min(255, finalB);
+        
+        return (red << 16) | (green << 8) | blue;
+    }
+    
+    @Override
+    public double getReflectivity() { return 0.0; }
+    
+    @Override
+    public double getIndexOfRefraction() { return 1.0; }
+    
+    @Override
+    public double getTransparency() { return 0.0; }
+    
+    @Override
+    public void setObjectTransform(Matrix4 transform) {}
+}
+```
+
+---
+
+## 📊 ÖZET TABLO
+
+| Tespit Yöntemi | Kod | Sonuç |
+|----------------|-----|-------|
+| **Üst yarım küre** | `normal.getY() > 0` | true/false |
+| **Alt yarım küre** | `normal.getY() < 0` | true/false |
+| **Ekvator** | `normal.getY() == 0` | true/false |
+| **Kuzey Kutbu** | `normal.getY() > 0.9` | Tepe noktası |
+| **Güney Kutbu** | `normal.getY() < -0.9` | Taban noktası |
+| **Blend faktörü** | `(normal.getY() + 1) / 2` | 0.0 - 1.0 |
+
+---
+
+## 💡 ÖNEMLİ NOKTALAR
+
+1. **Normal her zaman normalize edilmeli**:
+```java
+normal.normalize();  // Bu çok önemli!
+```
+
+2. **Küre merkezi (0,0,0) değilse**:
+```java
+// Küre merkezi (cx, cy, cz) ise
+Vector3 centerToPoint = local.subtract(sphereCenter);
+double y = centerToPoint.getY();
+```
+
+3. **Epsilon kullan** (floating-point hataları için):
+```java
+private static final double EPSILON = 0.0001;
+
+if (Math.abs(normal.getY()) < EPSILON) {
+    // Ekvator
+}
+```
+
+4. **Yumuşak geçiş** için blend faktörü kullan:
+```java
+double blend = (normal.getY() + 1.0) / 2.0; // 0.0 - 1.0
+int color = blendColors(upperColor, lowerColor, blend);
+```
+
+---
+
+**Abi işte bu kadar!** `getColorAt` içinde normal.getY()'ye bakarak üst/alt yarım küreyi kolayca tespit edebilirsin. Başka sorun varsa söyle! 🚀
